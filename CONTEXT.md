@@ -45,6 +45,18 @@ _Avoid_: Off-track, collision, spin-out
 
 ### Track layout
 
+**Centreline**:
+The smooth curve down the middle of the road, passing through every Control Point in order. Its direction defines "forward" for the Start Line, Checkpoints and Finish Line, and the track boundaries are derived from it and the Road Width.
+_Avoid_: Racing line, spine, path
+
+**Control Point**:
+One authored point on the Centreline, with a position and a Road Width. A track is defined by its ordered list of Control Points; the first is the Start Line and the last is the Finish Line of a Stage, and a Control Point may be flagged as a Checkpoint.
+_Avoid_: Node, vertex, waypoint
+
+**Road Width**:
+The full width of the road at a Control Point, varying linearly between Control Points. The track edges sit half a Road Width either side of the Centreline.
+_Avoid_: Track width, lane width
+
 **Stage**:
 A point-to-point track: a single road from a Start Line to a Finish Line, with no laps. All MVP tracks are Stages.
 _Avoid_: Level, map, course
