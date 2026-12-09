@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE — throwaway. Answers "Camera: isometric vs top-down" (keligijus/racing-game issue #5).
+  Five camera presets on a dummy three.js stage, switchable from the top bar or by hash
+  (#topdown-heading, #topdown-north, #iso-fixed, #iso-chase, #perspective-chase); every preset's
+  numbers can be tuned in the ⚙ sheet and copied out as JSON. The race rules, track, Car Profile and
+  "tap, then fine-drag" input are copied from prototypes/aim-input (decided in issue #4), not redesigned.
+  The Reach Area is a ground-plane shader, so tilt foreshortens it for real; the arrow, coast projection
+  and labels are drawn on a 2D overlay at a fixed pixel width. Not production code: no tests, no engine.
+  Run: open this file in a browser, or `npx serve prototypes/camera` and open it on a phone.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Camera prototype</title>
+<meta name="claude:search" content="A throwaway 3D camera prototype for a turn-based vector rally racing game on a phone in portrait. Drive a low-poly car down a tree-lined stage by placing an Aim inside a coloured Reach Area and pressing Go, while switching between top-down, isometric and tilted perspective chase cameras. Sliders tune tilt, field of view, follow lag and how far ahead the camera looks.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a rally stage-timing card: terse, bold, legible in the sun.
+   IDEA: a TV rally broadcast's camera switcher over a stage in a pine forest.
+   PICTURE: the 3D stage with the car, its Reach Area and the Aim arrow, filling the screen.
+   COLOUR: grass green and asphalt, rally-yellow Go, green/red/hazard-amber arrow.
+   TYPE: Barlow Semi Condensed throughout.
+   LAYOUT: top strip (camera switcher, timing), stage, thumb-zone footer with Go; same on phone and laptop. */
+:root{color-scheme:dark;--bg:#14201a;--bar:#0e1611;--ink:#f3f1e8;--dim:#a9b3a6;--go:#ffd23f;--haz:#ffb000}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:500 16px/1.35 "Barlow Semi Condensed",system-ui,sans-serif;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+#app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bar)}
+.sw{display:flex;align-items:center;background:var(--ink);color:#111;border-radius:999px;box-shadow:0 2px 8px #0008;flex:1;max-width:360px}
+.sw button{width:40px;height:40px;font-size:22px;font-weight:800;flex:none}
+.sw span{flex:1;text-align:center;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gear{width:44px;height:44px;border-radius:50%;background:#ffffff14;font-size:22px;flex:none}
+#read{display:flex;gap:14px;padding:4px 12px;background:var(--bar);border-top:1px solid #ffffff12;font-size:15px;color:var(--dim);white-space:nowrap;overflow:hidden}
+#read b{color:var(--ink);font-weight:800;font-variant-numeric:tabular-nums}
+#cfg{padding:2px 12px 5px;background:var(--bar);font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#main{position:relative;flex:1;overflow:hidden}
+#gl,#ov{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ov{touch-action:none}
+#mini{position:absolute;top:8px;right:8px;width:118px;height:150px;border-radius:12px;border:1px solid #ffffff30;touch-action:manipulation}
+#msg{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:var(--haz);color:#111;font-weight:800;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#msg.on{opacity:1}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);font-size:18px}
+footer{display:flex;align-items:center;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bar)}
+footer .sm{height:48px;padding:0 14px;border-radius:24px;background:#ffffff14;font-weight:700}
+#go{height:64px;min-width:150px;border-radius:32px;background:var(--go);color:#111;font-weight:800;font-size:24px;margin-left:auto;box-shadow:0 3px 0 #b8901a}
+#go:disabled{opacity:.3;box-shadow:none}
+#fin{position:absolute;inset:0;display:none;place-items:center;background:#0009}
+#fin.on{display:grid}
+#fin div{background:var(--bar);padding:22px 26px;border-radius:16px;text-align:center;border:2px solid var(--go)}
+#fin h2{margin:0;font-size:44px;line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums}
+#fin p{margin:6px 0 16px;color:var(--dim)}
+#fin button{height:48px;padding:0 22px;border-radius:24px;background:var(--go);color:#111;font-weight:800}
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:78%;overflow:auto;background:#0e1611f5;border-top:2px solid var(--go);padding:12px 16px calc(16px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .2s;z-index:5}
+#sheet.on{transform:none}
+#sheet h3{margin:16px 0 4px;font-size:18px;font-weight:800}
+#sheet .help{color:var(--dim);font-size:15px;margin:6px 0 0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:6px 0;border-bottom:1px solid #ffffff10}
+.row label{font-size:15px}
+.row output{font-weight:800;font-variant-numeric:tabular-nums}
+.row input{grid-column:1/-1;width:100%;height:32px;accent-color:var(--go)}
+.seg{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+.seg button{min-height:40px;padding:0 14px;border-radius:20px;background:#ffffff14;font-weight:700}
+.seg button.on{background:var(--go);color:#111}
+pre{background:#000a;padding:10px;border-radius:8px;font-size:13px;overflow-x:auto;user-select:text;-webkit-user-select:text}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.top button{height:44px;padding:0 16px;border-radius:22px;background:#ffffff14;font-weight:700}
+@media (prefers-reduced-motion:reduce){#sheet,#msg{transition:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="sw" role="group" aria-label="Camera preset">
+      <button id="prev" aria-label="Previous camera">‹</button><span id="plabel">Camera</span><button id="next" aria-label="Next camera">›</button>
+    </div>
+    <button id="gear" aria-label="Camera tuning">⚙</button>
+  </header>
+  <div id="read"><span>Step <b id="rs">0</b></span><span><b id="rv">0</b> km/h</span><span>Time <b id="rt">0:00.00</b></span><span>CP <b id="rc">0/1</b></span></div>
+  <div id="cfg"></div>
+  <div id="main"><div id="load">Loading the stage…</div><canvas id="gl"></canvas><canvas id="ov"></canvas><canvas id="mini" aria-label="Minimap: tap to switch between road ahead and whole Stage"></canvas><div id="msg"></div>
+    <div id="fin"><div><p>Run Time</p><h2 id="ft">0:00.00</h2><p id="fs"></p><button id="again">Run again</button></div></div>
+  </div>
+  <footer><button class="sm" id="undo">Undo Step</button><button class="sm" id="reset">Restart</button><button id="go" disabled>GO</button></footer>
+</div>
+<div id="sheet" aria-label="Camera tuning">
+  <div class="top"><strong style="font-size:20px">Tune the camera</strong><button id="close">Done</button></div>
+  <p class="help">Touch the stage to place the Aim (it sits 70 px above your thumb), drag to fine-tune, then GO. Pinch or scroll to zoom. Tap the minimap to switch between road ahead and whole Stage. Each preset is a starting point: change anything below, then copy the config into the ticket.</p>
+  <div id="rows"></div>
+  <h3>Camera config (copy this into the ticket)</h3>
+  <pre id="json"></pre>
+  <div class="top"><button id="copy">Copy config</button><button id="represet">Reset to preset</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+// ---- camera presets: the thing being judged
+const PRESETS={
+ 'topdown-heading':{name:'Top-down · heading-up',proj:'ortho',tilt:90,yaw:'heading',fixedYaw:90,fov:45,carY:0.75,ahead:15,lag:0.2},
+ 'topdown-north':{name:'Top-down · north-up',proj:'ortho',tilt:90,yaw:'fixed',fixedYaw:90,fov:45,carY:0.5,ahead:15,lag:0.2},
+ 'iso-fixed':{name:'Isometric · fixed 45°',proj:'ortho',tilt:35,yaw:'fixed',fixedYaw:135,fov:45,carY:0.5,ahead:15,lag:0.2},
+ 'iso-chase':{name:'Isometric · road-up chase',proj:'ortho',tilt:35,yaw:'road',fixedYaw:90,fov:45,carY:0.72,ahead:15,lag:0.3},
+ 'perspective-chase':{name:'Perspective · tilted chase',proj:'persp',tilt:50,yaw:'heading',fixedYaw:90,fov:50,carY:0.78,ahead:10,lag:0.35}};
+const PK=Object.keys(PRESETS);
+let pk=PK.includes(location.hash.slice(1))?location.hash.slice(1):PK[0],K={...PRESETS[pk]},zoom=1,miniMode='ahead',trees=true;
+// ---- fixed from "Mobile Aim input" (issue #4)
+const CAR={A:5,B:10,G0:7,gMin:0.2,sGrip:25},NEUTRAL=1,OFFSET=70,GAIN=0.5,STEP_SEC=1;
+const V2=(x,y)=>({x,y}),add=(a,b)=>V2(a.x+b.x,a.y+b.y),sub=(a,b)=>V2(a.x-b.x,a.y-b.y),mul=(a,k)=>V2(a.x*k,a.y*k);
+const dot=(a,b)=>a.x*b.x+a.y*b.y,crs=(a,b)=>a.x*b.y-a.y*b.x,len=a=>Math.hypot(a.x,a.y),lerp=(a,b,t)=>V2(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t);
+// ---- track: Control Points (x, y, Road Width, checkpoint) compiled with centripetal Catmull-Rom (same stage as aim-input)
+const CPTS=[[0,0,14],[0,70,14],[0,140,13],[15,190,13],[55,215,13],[100,210,12],[130,180,12],[135,140,11,1],[115,105,10],[125,70,10],[160,50,11],[210,55,12],[250,85,13],[265,135,13],[262,200,13],[255,250,12],[230,275,11],[200,265,11],[185,235,12],[172,200,13],[170,160,14]].map(([x,y,w,c])=>({x,y,w,c:!!c}));
+const SPS=20,C=[],T=[],N=[],Lb=[],Rb=[];
+{const P=CPTS,n=P.length,E=[V2(2*P[0].x-P[1].x,2*P[0].y-P[1].y),...P,V2(2*P[n-1].x-P[n-2].x,2*P[n-1].y-P[n-2].y)];
+ const d=(a,b)=>Math.sqrt(Math.hypot(b.x-a.x,b.y-a.y)),L=(a,b,ta,tb,t)=>V2(((tb-t)*a.x+(t-ta)*b.x)/(tb-ta),((tb-t)*a.y+(t-ta)*b.y)/(tb-ta));
+ for(let i=0;i<n-1;i++){const p0=E[i],p1=E[i+1],p2=E[i+2],p3=E[i+3],t0=0,t1=d(p0,p1),t2=t1+d(p1,p2),t3=t2+d(p2,p3);
+  for(let k=0;k<SPS;k++){const u=k/SPS,t=t1+(t2-t1)*u,A1=L(p0,p1,t0,t1,t),A2=L(p1,p2,t1,t2,t),A3=L(p2,p3,t2,t3,t),B1=L(A1,A2,t0,t2,t),B2=L(A2,A3,t1,t3,t),q=L(B1,B2,t1,t2,t);
+   C.push({x:q.x,y:q.y,w:P[i].w+(P[i+1].w-P[i].w)*u})}}
+ C.push({x:P[n-1].x,y:P[n-1].y,w:P[n-1].w});
+ for(let i=0;i<C.length;i++){const a=C[Math.max(0,i-1)],b=C[Math.min(C.length-1,i+1)],t=mul(sub(b,a),1/len(sub(b,a)));T.push(t);N.push(V2(-t.y,t.x));
+  Lb.push(add(C[i],mul(N[i],C[i].w/2)));Rb.push(sub(C[i],mul(N[i],C[i].w/2)))}}
+const line=i=>({a:Lb[i],b:Rb[i],t:T[i],i});
+const CHK=CPTS.map((p,k)=>p.c?line(k*SPS):null).filter(Boolean),FIN=line(C.length-1),START=C[0];
+const ARC=[0];for(let i=1;i<C.length;i++)ARC.push(ARC[i-1]+len(sub(C[i],C[i-1])));
+const nearIdx=q=>{let b=0,bd=1e18;for(let i=0;i<C.length;i++){const d=dot(sub(C[i],q),sub(C[i],q));if(d<bd){bd=d;b=i}}return b};
+function onTrack(q){const last=C.length-2;
+ for(const [i,s] of [[0,1],[C.length-1,-1]]){const r=sub(q,C[i]);if(len(r)<C[i].w&&dot(r,T[i])*s<-1e-9)return false}
+ for(let i=0;i<=last;i++){const a=C[i],b=C[i+1],e=sub(b,a),t=dot(sub(q,a),e)/dot(e,e);
+  if((i===0&&t<-1e-9)||(i===last&&t>1+1e-9))continue;const tc=Math.max(0,Math.min(1,t)),hw=(a.w+(b.w-a.w)*tc)/2,dd=sub(q,add(a,mul(e,tc)));
+  if(dot(dd,dd)<=hw*hw)return true}return false}
+function firstOff(p,q){const n=Math.max(1,Math.ceil(len(sub(q,p))/0.25));
+ for(let k=1;k<=n;k++){if(!onTrack(lerp(p,q,k/n))){let lo=(k-1)/n,hi=k/n;for(let j=0;j<10;j++){const m=(lo+hi)/2;onTrack(lerp(p,q,m))?lo=m:hi=m}return{t:lo,pt:lerp(p,q,lo)}}}return null}
+function segX(p,q,L){const r=sub(q,p),s=sub(L.b,L.a),den=crs(r,s);if(Math.abs(den)<1e-12||dot(r,L.t)<=0)return null;
+ const ap=sub(L.a,p),t=crs(ap,s)/den,u=crs(ap,r)/den;return t>=0&&t<=1&&u>=0&&u<=1?t:null}
+// ---- race state and Reach Area
+const fresh=()=>({p:V2(START.x,START.y),v:V2(0,0),hd:Math.atan2(T[0].y,T[0].x),steps:0,cp:0,done:false,trail:[{x:START.x,y:START.y,crash:false}]});
+let st=fresh(),hist=[],aim=null,pv=null,anim=null,best=null;
+const grip=s=>CAR.G0*(CAR.gMin+(1-CAR.gMin)*Math.exp(-s/CAR.sGrip));
+function reach(s0=st){const s=len(s0.v),dir=s>1e-6?mul(s0.v,1/s):V2(Math.cos(s0.hd),Math.sin(s0.hd));
+ return{s,dir,nr:V2(-dir.y,dir.x),c:add(s0.p,s0.v),disc:s<=1e-6,bk:Math.min(CAR.B,s),g:grip(s),p:s0.p}}
+function inReach(q,R=reach()){if(R.disc)return len(sub(q,R.p))<=CAR.A+1e-9;const d=sub(q,R.c),u=dot(d,R.dir),l=dot(d,R.nr),a=u>=0?CAR.A:R.bk;
+ if(a<1e-9)return u>=-1e-9&&Math.abs(l)<=R.g;return (u/a)**2+(l/R.g)**2<=1+1e-9}
+function reachPoly(R,n=240){const out=[];for(let i=0;i<n;i++){const th=i/n*Math.PI*2,c=Math.cos(th),s=Math.sin(th);
+ out.push(R.disc?add(R.p,V2(c*CAR.A,s*CAR.A)):add(R.c,add(mul(R.dir,c*(c>=0?CAR.A:R.bk)),mul(R.nr,s*R.g))))}return out}
+function clampR(q){const R=reach();if(inReach(q,R))return q;if(R.disc){const d=sub(q,R.p);return add(R.p,mul(d,CAR.A/len(d)))}
+ let b=null,bd=1e18;const P=reachPoly(R);
+ for(let i=0;i<P.length;i++){const a=P[i],e=sub(P[(i+1)%P.length],a),L2=dot(e,e),t=L2?Math.max(0,Math.min(1,dot(sub(q,a),e)/L2)):0,x=add(a,mul(e,t)),dd=dot(sub(q,x),sub(q,x));if(dd<bd){bd=dd;b=x}}return b}
+function evalStep(s0,q){const crash=firstOff(s0.p,q),tEnd=crash?crash.t:1;let cp=s0.cp,tp=0,fin=null;
+ while(cp<CHK.length){const t=segX(s0.p,q,CHK[cp]);if(t!=null&&t<=tEnd&&t>=tp){cp++;tp=t}else break}
+ if(cp===CHK.length){const t=segX(s0.p,q,FIN);if(t!=null&&t>=tp&&(!crash||t<=crash.t+0.02))fin=t}
+ return{crash:fin!=null?null:crash,fin,cp}}
+const preview=()=>{pv=aim?evalStep(st,aim):null;$('go').disabled=!aim||!!anim||st.done};
+function go(){if(!aim||anim||st.done)return;const r=evalStep(st,aim),from=st,n={...st,trail:st.trail.slice()};hist.push(st);
+ const path=sub(aim,st.p);if(len(path)>1e-6)n.hd=Math.atan2(path.y,path.x);n.cp=r.cp;
+ if(r.fin!=null){n.p=lerp(st.p,aim,r.fin);n.steps=st.steps+r.fin;n.done=true;n.v=sub(n.p,st.p)}
+ else if(r.crash){n.p=r.crash.pt;n.v=V2(0,0);n.steps=st.steps+1;flash('Crash: stopped dead, Step counted')}
+ else{n.p=aim;n.v=path;n.steps=st.steps+1}
+ n.trail.push({x:n.p.x,y:n.p.y,crash:!!r.crash});st=n;aim=null;pv=null;anim={from,t0:performance.now()};preview()}
+function shown(){if(!anim)return st;const k=Math.min(1,(performance.now()-anim.t0)/300),e=1-(1-k)**3,f=anim.from;
+ let dh=st.hd-f.hd;dh=Math.atan2(Math.sin(dh),Math.cos(dh));return{...st,p:lerp(f.p,st.p,e),v:lerp(f.v,st.v,e),hd:f.hd+dh*e}}
+// ---- three.js scene. World metres (x, y) map to three (x, height, -y).
+const W3=(q,h=0)=>new THREE.Vector3(q.x,h,-q.y);
+const glc=$('gl'),renderer=new THREE.WebGLRenderer({canvas:glc,antialias:true});renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xb9d3e0);scene.fog=new THREE.Fog(0xb9d3e0,260,700);
+scene.add(new THREE.HemisphereLight(0xeef6ff,0x35502c,0.85));const sun=new THREE.DirectionalLight(0xfff4e0,0.75);sun.position.set(-60,100,40);scene.add(sun);
+const ortho=new THREE.OrthographicCamera(-1,1,1,-1,1,3000),persp=new THREE.PerspectiveCamera(45,1,0.5,3000);
+const BB=C.reduce((b,q)=>({x0:Math.min(b.x0,q.x),x1:Math.max(b.x1,q.x),y0:Math.min(b.y0,q.y),y1:Math.max(b.y1,q.y)}),{x0:1e9,x1:-1e9,y0:1e9,y1:-1e9});
+const MID=V2((BB.x0+BB.x1)/2,(BB.y0+BB.y1)/2);
+{const g=new THREE.PlaneGeometry(3000,3000);g.rotateX(-Math.PI/2);const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:0x3f6e3c}));m.position.copy(W3(MID));scene.add(m)}
+function ribbon(A,B,h,color){const pos=[],idx=[];A.forEach((a,i)=>{pos.push(a.x,h,-a.y,B[i].x,h,-B[i].y);if(i){const k=2*i;idx.push(k-2,k-1,k,k-1,k+1,k)}});
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
+ const m=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color,side:THREE.DoubleSide}));scene.add(m);return m}
+ribbon(Lb,Rb,0.02,0x4a4e55);
+ribbon(Lb,Lb.map((p,i)=>sub(p,mul(N[i],0.4))),0.04,0xf3f1e8);ribbon(Rb,Rb.map((p,i)=>add(p,mul(N[i],0.4))),0.04,0xf3f1e8);
+ribbon(Lb.map((p,i)=>add(p,mul(N[i],1.4))),Lb,0.01,0x8a7a5c);ribbon(Rb,Rb.map((p,i)=>sub(p,mul(N[i],1.4))),0.01,0x8a7a5c);// gravel verge
+function bar(L,th,mat){const a=L.a,b=L.b,o=mul(L.t,th),pos=[a.x,.05,-a.y,b.x,.05,-b.y,b.x+o.x,.05,-(b.y+o.y),a.x+o.x,.05,-(a.y+o.y)];
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,1,0,1],2));g.setIndex([0,1,2,0,2,3]);
+ const m=new THREE.Mesh(g,mat);scene.add(m);return m}
+bar(line(0),0.7,new THREE.MeshBasicMaterial({color:0xf3f1e8,side:THREE.DoubleSide}));
+const chkM=CHK.map(L=>bar(L,0.7,new THREE.MeshBasicMaterial({color:0x4fd2ff,side:THREE.DoubleSide})));
+{const c=document.createElement('canvas');c.width=128;c.height=16;const x=c.getContext('2d');for(let i=0;i<16;i++)for(let r=0;r<2;r++){x.fillStyle=(i+r)%2?'#111':'#fff';x.fillRect(i*8,r*8,8,8)}
+ const tx=new THREE.CanvasTexture(c);tx.magFilter=THREE.NearestFilter;bar(FIN,2.4,new THREE.MeshBasicMaterial({map:tx,side:THREE.DoubleSide}))}
+// trees: seeded scatter, kept clear of the road
+const treeGrp=new THREE.Group();scene.add(treeGrp);
+{let s=7;const rnd=()=>(s=s*16807%2147483647)/2147483647,spots=[];
+ for(let k=0;k<5000&&spots.length<420;k++){const q=V2(BB.x0-50+rnd()*(BB.x1-BB.x0+100),BB.y0-50+rnd()*(BB.y1-BB.y0+100)),i=nearIdx(q);if(len(sub(q,C[i]))>C[i].w/2+3.5)spots.push(q)}
+ const n=spots.length,tr=new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22,0.3,1.4,6),new THREE.MeshLambertMaterial({color:0x5b4030}),n);
+ const cr=new THREE.InstancedMesh(new THREE.ConeGeometry(1,1,7),new THREE.MeshStandardMaterial({color:0x2c5a34,flatShading:true,roughness:1}),n),M=new THREE.Matrix4(),Q=new THREE.Quaternion(),S3=new THREE.Vector3();
+ spots.forEach((q,i)=>{const h=4+rnd()*4,r=1.3+rnd()*1.1;M.compose(W3(q,0.7),Q,S3.set(1,1,1));tr.setMatrixAt(i,M);M.compose(W3(q,1.2+h/2),Q,S3.set(r,h,r));cr.setMatrixAt(i,M)});
+ treeGrp.add(tr,cr)}
+// car: low-poly box body, cabin, fake ground shadow
+const car=new THREE.Group();scene.add(car);
+{const body=new THREE.Mesh(new THREE.BoxGeometry(4.2,0.9,1.9),new THREE.MeshLambertMaterial({color:0xe8372c}));body.position.y=0.65;
+ const cab=new THREE.Mesh(new THREE.BoxGeometry(2.0,0.7,1.6),new THREE.MeshLambertMaterial({color:0x1d2630}));cab.position.set(-0.3,1.4,0);
+ const stripe=new THREE.Mesh(new THREE.BoxGeometry(4.22,0.92,0.3),new THREE.MeshLambertMaterial({color:0xffffff}));stripe.position.y=0.65;
+ const sh=new THREE.Mesh(new THREE.PlaneGeometry(4.6,2.3),new THREE.MeshBasicMaterial({color:0,transparent:true,opacity:0.35,depthWrite:false}));sh.rotation.x=-Math.PI/2;sh.position.set(0.3,0.06,-0.3);
+ car.add(sh,body,stripe,cab)}
+// Reach Area: a ground-plane shader (speed zones as circles round the car, clipped to the area, outline ~2 px at any tilt)
+const RU={uCar:{value:new THREE.Vector2()},uC:{value:new THREE.Vector2()},uDir:{value:new THREE.Vector2(1,0)},uNr:{value:new THREE.Vector2(0,1)},uA:{value:CAR.A},uBk:{value:0},uG:{value:1},uS:{value:0},uNeu:{value:NEUTRAL},uDisc:{value:1},uShow:{value:1}};
+{const g=new THREE.PlaneGeometry(900,900);g.rotateX(-Math.PI/2);
+ const m=new THREE.Mesh(g,new THREE.ShaderMaterial({uniforms:RU,transparent:true,depthWrite:false,extensions:{derivatives:true},
+  vertexShader:'varying vec2 vW;void main(){vec4 wp=modelMatrix*vec4(position,1.0);vW=vec2(wp.x,-wp.z);gl_Position=projectionMatrix*viewMatrix*wp;}',
+  fragmentShader:`varying vec2 vW;uniform vec2 uCar,uC,uDir,uNr;uniform float uA,uBk,uG,uS,uNeu,uDisc,uShow;
+  void main(){if(uShow<0.5)discard;float f;
+   if(uDisc>0.5){f=length(vW-uCar)/uA-1.0;}else{vec2 d=vW-uC;float u=dot(d,uDir),l=dot(d,uNr),a=u>=0.0?uA:max(uBk,0.001);f=length(vec2(u/a,l/uG))-1.0;}
+   float fw=max(fwidth(f),1e-5),inside=1.0-smoothstep(-fw,fw,f),edge=1.0-smoothstep(fw,fw*2.2,abs(f));
+   float r=length(vW-uCar),rw=max(fwidth(r),1e-5),gr=smoothstep(uS+uNeu-rw,uS+uNeu+rw,r),rd=(1.0-smoothstep(uS-uNeu-rw,uS-uNeu+rw,r))*step(0.0,uS-uNeu);
+   vec3 col=mix(mix(vec3(1.0),vec3(0.24,0.86,0.52),gr),vec3(1.0,0.35,0.31),rd);float al=mix(0.28,0.45,max(gr,rd))*inside;
+   col=mix(col,vec3(1.0),edge);al=max(al,edge*0.92);if(al<0.01)discard;gl_FragColor=vec4(col,al);}`}));
+ m.position.copy(W3(MID,0.07));m.renderOrder=2;scene.add(m)}
+// ---- camera rig
+let camNow=null,camObj=ortho;
+function yawFor(s0,R){if(K.yaw==='fixed')return K.fixedYaw*Math.PI/180;if(K.yaw==='heading')return s0.hd;
+ const i=nearIdx(s0.p);let j=i;while(j<C.length-1&&ARC[j]-ARC[i]<15+R.s)j++;const d=sub(C[j],C[Math.max(0,i-2)]);return Math.atan2(d.y,d.x)}
+function poseFor(s0,asp){const R=reach(s0),yaw=yawFor(s0,R),f=V2(Math.cos(yaw),Math.sin(yaw)),sinT=Math.sin(K.tilt*Math.PI/180);
+ if(K.yaw==='fixed'){const c=add(add(s0.p,mul(s0.v,0.5)),mul(R.dir,CAR.A*0.5)),r=Math.max(R.s+CAR.A+CAR.B+16,34)/2+K.ahead/2;
+  return{x:c.x,y:c.y,yaw,H:Math.max(2*r*sinT,2*r/asp)*zoom}}
+ const ahead=Math.max(R.s+CAR.A+8,30)+K.ahead,lat=Math.max(R.g,CAR.A)+6;
+ if(K.proj==='persp'){const t=K.tilt*Math.PI/180,hf=Math.tan(K.fov*Math.PI/360),aC=t-Math.atan((1-2*K.carY)*hf),aT=Math.max(t-K.fov*Math.PI/360,0.035);
+  let h=ahead/(1/Math.tan(aT)-1/Math.tan(aC)),b=h/Math.tan(aC);const w=Math.hypot(h,b)*Math.cos(t-aC)*hf*asp;if(w<lat){h*=lat/w;b*=lat/w}h*=zoom;b*=zoom;
+  const c=add(s0.p,mul(f,h/Math.tan(t)-b));return{x:c.x,y:c.y,yaw,H:h/Math.sin(t)}}
+ const H=Math.max(ahead*sinT/K.carY,2*lat/asp)*zoom,c=add(s0.p,mul(f,(K.carY-0.5)*H/sinT));
+ return{x:c.x,y:c.y,yaw,H}}
+function updateCam(dt,s0,Wd,Hd){const asp=Wd/Hd,d=poseFor(s0,asp);
+ if(!camNow)camNow={...d};else{const k=K.lag>0?1-Math.exp(-dt/K.lag):1;let dy=d.yaw-camNow.yaw;dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+  camNow.x+=(d.x-camNow.x)*k;camNow.y+=(d.y-camNow.y)*k;camNow.yaw+=dy*k;camNow.H+=(d.H-camNow.H)*k}
+ const P=camNow,t=K.tilt*Math.PI/180,f=V2(Math.cos(P.yaw),Math.sin(P.yaw));camObj=K.proj==='persp'?persp:ortho;
+ const D=K.proj==='persp'?(K.yaw==='fixed'?P.H/(2*Math.tan(K.fov*Math.PI/360)):P.H):800;
+ camObj.up.set(f.x,0,-f.y);camObj.position.set(P.x-f.x*D*Math.cos(t),D*Math.sin(t),-(P.y-f.y*D*Math.cos(t)));camObj.lookAt(P.x,0,-P.y);
+ scene.fog.near=K.proj==='persp'?D*2.5:1e5;scene.fog.far=K.proj==='persp'?D*7:2e5;
+ if(K.proj==='persp'){persp.fov=K.fov;persp.aspect=asp;persp.far=D*6+800}else{ortho.left=-P.H*asp/2;ortho.right=P.H*asp/2;ortho.top=P.H/2;ortho.bottom=-P.H/2;ortho.far=2000}
+ camObj.updateProjectionMatrix();camObj.updateMatrixWorld()}
+const _v=new THREE.Vector3(),ray=new THREE.Raycaster(),GROUND=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+let SW=1,SH=1;
+const scr=q=>{_v.set(q.x,0,-q.y).project(camObj);return _v.z>1?null:V2((_v.x+1)/2*SW,(1-_v.y)/2*SH)};
+function ground(x,y){ray.setFromCamera({x:x/SW*2-1,y:1-y/SH*2},camObj);const h=ray.ray.intersectPlane(GROUND,_v);return h?V2(h.x,-h.z):null}
+// ---- 2D overlay: arrow, coast projection, trail, labels (fixed pixel widths)
+const ov=$('ov'),oc=ov.getContext('2d'),dpr=Math.min(3,window.devicePixelRatio||1),COL={up:'#3ddc84',down:'#ff5a4f',flat:'#f3f1e8',haz:'#ffb000'};
+function path(pts,w,col,dash){oc.setLineDash(dash||[]);oc.lineWidth=w;oc.strokeStyle=col;oc.beginPath();let pen=false;pts.forEach(p=>{if(!p){pen=false;return}pen?oc.lineTo(p.x,p.y):oc.moveTo(p.x,p.y);pen=true});oc.stroke();oc.setLineDash([])}
+const cross=(p,k,w,col)=>{oc.lineWidth=w;oc.strokeStyle=col;oc.beginPath();oc.moveTo(p.x-k,p.y-k);oc.lineTo(p.x+k,p.y+k);oc.moveTo(p.x-k,p.y+k);oc.lineTo(p.x+k,p.y-k);oc.stroke()};
+function drawOverlay(s0){oc.setTransform(dpr,0,0,dpr,0,0);oc.clearRect(0,0,SW,SH);
+ const tr=s0.trail.map(scr);path(tr,1.5,'#ffffff80');tr.forEach((p,i)=>{if(!p)return;oc.fillStyle=s0.trail[i].crash?COL.haz:'#ffffffb0';oc.beginPath();oc.arc(p.x,p.y,s0.trail[i].crash?4:2.5,0,7);oc.fill()});
+ if(anim||s0.done)return;const R=reach(s0),P=scr(s0.p),Cs=scr(R.c);if(!P||!Cs)return;
+ path([P,Cs],1.2,'#ffffff90',[4,4]);oc.lineWidth=1.5;oc.strokeStyle='#fff';oc.beginPath();oc.arc(Cs.x,Cs.y,4,0,7);oc.stroke();
+ if(!aim)return;const crash=pv&&pv.crash,end=crash?crash.pt:aim,E=scr(end),A=scr(aim);if(!E||!A)return;const dv=len(sub(aim,s0.p))-len(s0.v);
+ const col=crash?COL.haz:dv>NEUTRAL?COL.up:dv<-NEUTRAL?COL.down:COL.flat;
+ if(crash)path([E,A],2,'#ffffff90',[5,5]);path([P,E],6,'#000a');path([P,E],3.5,col);
+ const d=sub(A,P),L=len(d);if(L>1){const u=mul(d,1/L),n=V2(-u.y,u.x),h=12;oc.fillStyle=crash?'#ffffff90':col;oc.beginPath();oc.moveTo(A.x,A.y);oc.lineTo(A.x-u.x*h+n.x*h*.55,A.y-u.y*h+n.y*h*.55);oc.lineTo(A.x-u.x*h-n.x*h*.55,A.y-u.y*h-n.y*h*.55);oc.fill()}
+ if(!crash&&pv.fin==null){const nv=sub(aim,s0.p),off=firstOff(aim,add(aim,nv)),e2=scr(off?off.pt:add(aim,nv))||A;oc.lineCap='round';path([A,e2],3,off?COL.haz:'#ffffffd0',[1.5,5]);oc.lineCap='butt';
+  oc.lineWidth=2;oc.beginPath();oc.arc(e2.x,e2.y,5,0,7);oc.stroke();if(off)cross(e2,5,2,COL.haz)}
+ if(crash)cross(E,7,3.5,COL.haz);
+ const txt=crash?'CRASH':pv.fin!=null?'FINISH':Math.round(len(sub(aim,s0.p))*3.6*STEP_SEC)+' km/h';oc.font='800 15px "Barlow Semi Condensed",system-ui';oc.textAlign='left';
+ oc.lineWidth=4;oc.strokeStyle='#000c';oc.strokeText(txt,E.x+12,E.y-10);oc.fillStyle=crash?COL.haz:'#fff';oc.fillText(txt,E.x+12,E.y-10)}
+// ---- minimap: road ahead (turns with the camera) or whole Stage; tap toggles
+const mini=$('mini'),mc=mini.getContext('2d'),road=new Path2D(),mid=new Path2D();
+Lb.forEach((p,i)=>i?road.lineTo(p.x,p.y):road.moveTo(p.x,p.y));for(let i=Rb.length-1;i>=0;i--)road.lineTo(Rb[i].x,Rb[i].y);road.closePath();C.forEach((p,i)=>i?mid.lineTo(p.x,p.y):mid.moveTo(p.x,p.y));
+function drawMini(s0){const r=mini.getBoundingClientRect(),W=r.width,H=r.height;if(mini.width!==Math.round(W*dpr)){mini.width=Math.round(W*dpr);mini.height=Math.round(H*dpr)}
+ let cx,cy,rot,sc,ax,ay;if(miniMode==='stage'){sc=Math.min((W-16)/(BB.x1-BB.x0),(H-16)/(BB.y1-BB.y0));cx=MID.x;cy=MID.y;rot=0;ax=W/2;ay=H/2}
+ else{sc=H*0.8/220;cx=s0.p.x;cy=s0.p.y;rot=Math.PI/2-(camNow?camNow.yaw:s0.hd);ax=W/2;ay=H*0.82}
+ mc.setTransform(dpr,0,0,dpr,0,0);mc.clearRect(0,0,W,H);mc.fillStyle='#0e1611d0';mc.fillRect(0,0,W,H);
+ const c=Math.cos(rot),s=Math.sin(rot),a=sc*c,b=-sc*s,cc=-sc*s,d=-sc*c;mc.setTransform(dpr*a,dpr*b,dpr*cc,dpr*d,dpr*(ax-a*cx-cc*cy),dpr*(ay-b*cx-d*cy));const px=1/sc;
+ mc.fillStyle='#8a8f98';mc.fill(road);mc.strokeStyle='#8a8f98';mc.lineWidth=4*px;mc.stroke(mid);
+ const ci=nearIdx(s0.p);mc.strokeStyle='#ffd23f';mc.lineWidth=3*px;mc.beginPath();for(let i=ci;i<C.length&&ARC[i]-ARC[ci]<120;i++)i===ci?mc.moveTo(C[i].x,C[i].y):mc.lineTo(C[i].x,C[i].y);mc.stroke();
+ const ln=(L,col)=>{mc.strokeStyle=col;mc.lineWidth=3*px;mc.beginPath();mc.moveTo(L.a.x,L.a.y);mc.lineTo(L.b.x,L.b.y);mc.stroke()};CHK.forEach((L,i)=>ln(L,i<s0.cp?'#3ddc84':'#4fd2ff'));ln(FIN,'#fff');
+ mc.fillStyle='#e8372c';mc.strokeStyle='#fff';mc.lineWidth=1.5*px;mc.beginPath();mc.arc(s0.p.x,s0.p.y,4.5*px,0,7);mc.fill();mc.stroke()}
+mini.addEventListener('click',()=>{miniMode=miniMode==='ahead'?'stage':'ahead'});
+// ---- frame loop
+function resize(){const r=$('main').getBoundingClientRect();SW=r.width;SH=r.height;renderer.setSize(SW,SH,false);ov.width=Math.round(SW*dpr);ov.height=Math.round(SH*dpr)}
+const resizeObs=new ResizeObserver(resize);resizeObs.observe($('main'));resize();
+let last=performance.now();
+function frame(now){const dt=Math.min(0.1,(now-last)/1000);last=now;
+ if(anim&&now-anim.t0>=300){anim=null;preview();ui();if(st.done)finish()}
+ const s0=shown(),R=reach(s0);updateCam(dt,s0,SW,SH);
+ car.position.copy(W3(s0.p));car.rotation.y=s0.hd;treeGrp.visible=trees;chkM.forEach((m,i)=>m.material.color.set(i<s0.cp?0x3ddc84:0x4fd2ff));
+ RU.uShow.value=anim||s0.done?0:1;RU.uCar.value.set(s0.p.x,s0.p.y);RU.uC.value.set(R.c.x,R.c.y);RU.uDir.value.set(R.dir.x,R.dir.y);RU.uNr.value.set(R.nr.x,R.nr.y);
+ RU.uBk.value=R.bk;RU.uG.value=R.g;RU.uS.value=R.s;RU.uDisc.value=R.disc?1:0;
+ renderer.render(scene,camObj);drawOverlay(s0);drawMini(s0);requestAnimationFrame(frame)}
+// ---- input: tap, then fine-drag; two fingers pinch-zoom and cancel the in-progress Aim change
+const ptrs=new Map();let drag=null,pinch=null,hold=false;
+const rel=e=>{const r=ov.getBoundingClientRect();return V2(e.clientX-r.left,e.clientY-r.top)};
+ov.addEventListener('pointerdown',e=>{ov.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,rel(e));
+ if(ptrs.size===2){if(drag){aim=drag.aim0;preview();drag=null}const[a,b]=[...ptrs.values()];pinch={d0:len(sub(a,b)),z0:zoom};hold=true;return}
+ if(ptrs.size>2||hold||anim||st.done)return;const p=rel(e),g=ground(p.x,p.y-OFFSET);if(!g)return;drag={id:e.pointerId,last:p,aim0:aim};aim=clampR(g);preview()});
+ov.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;const p=rel(e);ptrs.set(e.pointerId,p);
+ if(pinch&&ptrs.size>=2){const[a,b]=[...ptrs.values()];zoom=Math.max(0.3,Math.min(3,pinch.z0*pinch.d0/Math.max(10,len(sub(a,b)))));return}
+ if(!drag||drag.id!==e.pointerId)return;const a=ground(drag.last.x,drag.last.y),b=ground(p.x,p.y);if(a&&b){aim=clampR(add(aim,mul(sub(b,a),GAIN)));preview()}drag.last=p});
+const up=e=>{ptrs.delete(e.pointerId);if(drag&&drag.id===e.pointerId)drag=null;if(ptrs.size<2)pinch=null;if(!ptrs.size)hold=false};
+ov.addEventListener('pointerup',up);ov.addEventListener('pointercancel',up);
+ov.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(0.3,Math.min(3,zoom*Math.exp(e.deltaY*0.001)))},{passive:false});
+// ---- chrome
+let msgT;function flash(t){$('msg').textContent=t;$('msg').classList.add('on');clearTimeout(msgT);msgT=setTimeout(()=>$('msg').classList.remove('on'),1600)}
+const clock=s=>{const t=s*STEP_SEC,m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(2).padStart(5,'0')};
+const custom=()=>Object.keys(PRESETS[pk]).some(k=>k!=='name'&&PRESETS[pk][k]!==K[k]);
+function cfgText(){const y=K.yaw==='fixed'?'fixed '+K.fixedYaw+'°':K.yaw+'-up';return[K.proj==='persp'?'perspective '+K.fov+'°':'orthographic','tilt '+K.tilt+'°',y,K.yaw==='fixed'?'centred':'car at '+Math.round(K.carY*100)+'%','+'+K.ahead+' m ahead','lag '+K.lag+' s',zoom!==1?'zoom ×'+(1/zoom).toFixed(2):''].filter(Boolean).join(' · ')}
+function ui(){$('rs').textContent=Math.ceil(st.steps-1e-9);$('rv').textContent=Math.round(len(st.v)*3.6*STEP_SEC);$('rt').textContent=clock(st.steps);$('rc').textContent=st.cp+'/'+CHK.length;
+ $('plabel').textContent=(PK.indexOf(pk)+1)+'/'+PK.length+' '+PRESETS[pk].name+(custom()?' (tuned)':'');$('cfg').textContent=cfgText();$('fin').classList.toggle('on',st.done);
+ const{name,...rest}=K;$('json').textContent=JSON.stringify({preset:pk,...rest,trees,pinchZoom:+(1/zoom).toFixed(2)},null,2)}
+function finish(){const t=st.steps;if(best==null||t<best)best=t;$('ft').textContent=clock(t);$('fs').textContent=t.toFixed(2)+' Steps · session best '+clock(best);ui()}
+function setPreset(k){pk=k;K={...PRESETS[k]};zoom=1;history.replaceState(null,'','#'+k);rows();ui()}
+const cyc=d=>setPreset(PK[(PK.indexOf(pk)+d+PK.length)%PK.length]);
+$('prev').onclick=()=>cyc(-1);$('next').onclick=()=>cyc(1);$('go').onclick=go;
+$('undo').onclick=()=>{if(anim||!hist.length)return;st=hist.pop();aim=null;preview();ui()};
+$('reset').onclick=$('again').onclick=()=>{st=fresh();hist=[];anim=null;aim=null;preview();ui()};
+$('gear').onclick=()=>$('sheet').classList.add('on');$('close').onclick=()=>$('sheet').classList.remove('on');
+$('copy').onclick=()=>{navigator.clipboard?.writeText($('json').textContent).then(()=>flash('Copied'),()=>flash('Copy blocked: select the text'))};
+$('represet').onclick=()=>setPreset(pk);
+window.addEventListener('keydown',e=>{if(e.target.closest('input'))return;if(e.key==='ArrowLeft')cyc(-1);else if(e.key==='ArrowRight')cyc(1);else if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}else if(e.key==='Backspace')$('undo').click()});
+window.addEventListener('hashchange',()=>{const k=location.hash.slice(1);if(PK.includes(k)&&k!==pk)setPreset(k)});
+const SPEC=[['Projection'],['proj','Projection',['ortho','persp']],['tilt','Tilt (90° = straight down)',20,90,1],['fov','Field of view, perspective only (°)',20,80,1],
+ ['Follow'],['yaw','Which way is up on screen',['heading','road','fixed']],['fixedYaw','Fixed direction, fixed only (°)',0,345,15],['carY','Car height on screen, not fixed (0 top, 1 bottom)',0.4,0.9,0.01],['ahead','Extra road shown ahead (m)',0,60,5],['lag','Follow lag (s)',0,1,0.05],
+ ['Scenery'],['trees','Trees',['on','off']]];
+function rows(){$('rows').innerHTML=SPEC.map(([k,l,a,b,s])=>!l?`<h3>${k}</h3>`:Array.isArray(a)?`<div class="row"><label>${l}</label><output></output><div class="seg">${a.map(o=>`<button data-k="${k}" data-o="${o}" class="${(k==='trees'?(trees?'on':'off'):K[k])===o?'on':''}">${o}</button>`).join('')}</div></div>`
+ :`<div class="row"><label for="i-${k}">${l}</label><output id="o-${k}">${K[k]}</output><input id="i-${k}" data-k="${k}" type="range" min="${a}" max="${b}" step="${s}" value="${K[k]}"></div>`).join('')}
+$('rows').addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;K[k]=+e.target.value;$('o-'+k).textContent=K[k];ui()});
+$('rows').addEventListener('click',e=>{const b=e.target.closest('button[data-k]');if(!b)return;if(b.dataset.k==='trees')trees=b.dataset.o==='on';else K[b.dataset.k]=b.dataset.o;rows();ui()});
+setInterval(()=>{if(zoom!==1||custom())$('cfg').textContent=cfgText()},300);
+$('load').remove();setPreset(pk);preview();requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
