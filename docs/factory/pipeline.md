@@ -35,7 +35,9 @@ Each role is a separate `claude -p` run with fresh context, in its own git workt
 - **Queue order:** pending reviews, then agent fix rounds, then `agent:revise`, then new `ready-for-agent` issues, oldest first. When the queue is empty it polls every 10 minutes.
 - **Bounds per run:** an OS-level timeout (about 45 min for the implementer, about 15 for the reviewer) plus `--max-turns`. A run that hits either bound goes to `agent:stuck`.
 - **Quota:** when a run hits the usage limit, the dispatcher marks the in-flight item `agent:stuck` (reason: quota), writes the session summary and exits.
-- **Permissions:** `--permission-mode auto --permission-prompts none`, subject to the headless auto-mode smoke test. If that fails, fall back to `--allowedTools` allowlists.
+- **Permissions:** `--permission-mode auto --permission-prompts none`, confirmed headless on the subscription with `CLAUDE_CODE_OAUTH_TOKEN` ([smoke test](https://github.com/keligijus/racing-game/issues/9)). No `--allowedTools` allowlist is needed. Run with `< /dev/null`, or `-p` waits 3 s for stdin.
+- **Token:** made with `claude setup-token`, kept at `~/.config/racing-factory/oauth-token` (mode 600, outside the repo), and passed as `CLAUDE_CODE_OAUTH_TOKEN` for each run.
+- **Reading a run's result:** `is_error`, `subtype`, `terminal_reason`, `api_error_status` and `permission_denials` give the outcome; `num_turns`, `duration_ms`, `usage.*` and `total_cost_usd` feed the run footer. The usage-limit shape is still unobserved: treat a non-zero exit, `is_error: true` or a non-null `api_error_status` mentioning a rate or usage limit as `agent:stuck` (quota), and pin it down in the experiment log the first time it happens.
 
 ## Quality gates
 

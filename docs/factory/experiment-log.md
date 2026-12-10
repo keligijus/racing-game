@@ -36,3 +36,12 @@ Starts only after Entry 0's window closes.
 - **Window:** 10 auto-merged PRs.
 - **Result:**
 - **Decision:** keep, or revert to A and log why.
+
+## 2026-12-10: Headless auto mode works on the subscription
+
+- **Hypothesis:** `claude -p --permission-mode auto --permission-prompts none` runs an implementer-style task unattended on the subscription.
+- **Change:** none (measurement): a smoke test ([issue](https://github.com/keligijus/racing-game/issues/9)) in a fresh worktree: write a file, `npm init`/`npm --version`, `git commit`, `git push`, `gh pr create --draft`.
+- **Success criterion:** every step succeeds with no stall or denial.
+- **Window:** two runs, one with the keychain login and one with `CLAUDE_CODE_OAUTH_TOKEN` (Claude Code 2.1.340).
+- **Result:** both passed: 6 turns, about 20 s wall time, `permission_denials: []`, exit 0. The notional `total_cost_usd` was $0.17 to $0.25 for this tiny task, mostly from cache reads (about 145K to 186K tokens). Token auth reports `credential_expires_at: null`; keychain auth reports a date. Without `< /dev/null`, `-p` waits 3 s for stdin and prints a warning. The implementer agent added its own `Co-Authored-By` trailer and a PR footer unprompted, so the implementer prompt must pin the exact trailer and footer format. Not observed: a denial (a probe to force-push `main` was blocked by the driving session's own classifier) and a usage-limit stop.
+- **Decision:** keep auto mode; no allowlist fallback. Capture the quota-stop shape the first time a session hits it.
